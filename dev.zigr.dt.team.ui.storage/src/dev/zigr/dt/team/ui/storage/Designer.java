@@ -149,6 +149,14 @@ public class Designer {
 		return true;
 	}
 
+	private void writeDebugLog(String msg) {
+		try {
+			Path debugFile = Path.of("C:/Users/rudenko_d/edtfork/debug_storage.log");
+			Files.writeString(debugFile, msg + System.lineSeparator(), StandardCharsets.UTF_8,
+					java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+		} catch (Exception ignored) {}
+	}
+
 	public void loadConfigurationFromXml(Path sourceFolder, Path fileList)
 			throws CoreException, IOException, InterruptedException {
 		Path log = rootDirectory.resolve("loadCfgOut.txt");
@@ -156,19 +164,35 @@ public class Designer {
 		RuntimeExecutionCommandBuilder command = getCommandBuilder(log)
 				.importXmlToInfobase(sourceFolder).fileList(fileList).updateConfigDumpInfo();
 
+		Settings storageSettings = new Settings(project.getName());
+		String repoParams = "/ConfigurationRepositoryF " + storageSettings.getAddress()
+				+ " /ConfigurationRepositoryN " + storageSettings.getUser()
+				+ (storageSettings.getPassword().isEmpty() ? ""
+						: " /ConfigurationRepositoryP " + storageSettings.getPassword());
+		command.additionalParameters(repoParams);
+
 		if (!extensionName.isEmpty()) {
 			command.forExtension(extensionName);
 		}
 
+		writeDebugLog("=== LOAD CONFIG FROM XML ===" + System.lineSeparator()
+				+ "SourceFolder: " + sourceFolder + System.lineSeparator()
+				+ "FileList: " + fileList + System.lineSeparator()
+				+ "FileList Content:" + System.lineSeparator() + Files.readString(fileList) + System.lineSeparator()
+				+ "RepoParams: " + repoParams);
+
 		Process process = command.start();
 		int returnCode = process.waitFor();
+		String logContent = readLogFile(log);
+		writeDebugLog("ReturnCode: " + returnCode + System.lineSeparator() + "LogContent:" + System.lineSeparator() + logContent);
+
 		if (returnCode == 0) {
 			// актуализация ConfigDumpInfo.xml в ветке хранилища
 			// В EDT 2025.2.3 метод storeConfigDumpInfo удалён платформой.
 			// Обновление файла ConfigDumpInfo.xml конфигуратора всё равно происходит в
 			// связи с вызовом .updateConfigDumpInfo() в команде пакетного режима 1С.
 		} else {
-			IStatus status = StorageUiPlugin.createErrorStatus(readLogFile(log));
+			IStatus status = StorageUiPlugin.createErrorStatus(logContent);
 			throw new CoreException(status);
 		}
 	}
@@ -185,17 +209,23 @@ public class Designer {
 			for (Map.Entry<QualifiedName, Boolean> entry : lockObjects.entrySet()) {
 				QualifiedName key = entry.getKey();
 				Boolean val = entry.getValue();
-				if ("Configuration".equals(key.toString())) {
+				String fullName = key.toString();
+				if (fullName.endsWith(".Ext")) {
+					fullName = fullName.substring(0, fullName.length() - 4);
+				}
+				if ("Configuration".equals(fullName)) {
 					writer.append("<Configuration includeChildObjects = \"false\" />" + System.lineSeparator());
 				} else {
 					writer.append(
-							MessageFormat.format(strTemplate, key.toString(), val.toString()) + System.lineSeparator());
+							MessageFormat.format(strTemplate, fullName, val.toString()) + System.lineSeparator());
 				}
 			}
 			writer.append("</Objects>");
 		} catch (IOException e) {
 			throw e;
 		}
+
+		writeDebugLog("=== LOCK OBJECTS LIST XML ===" + System.lineSeparator() + Files.readString(lockObjectsList));
 
 		Path log = rootDirectory.resolve("lockObjectsOut.txt");
 		RuntimeExecutionCommandBuilder command = getCommandBuilder(log);

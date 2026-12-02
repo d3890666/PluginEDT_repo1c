@@ -241,13 +241,8 @@ public class V8FileBuilder {
 	}
 
 	private void getCommonModuleFile(String[] segments, String extension) throws IOException {
-		if (isTopMdObjectFile(segments, extension)) {
-			getTopMdObjectFile(segments, extension);
-		}
-		else if (segments.length == 3 && "Module.bsl".equals(segments[2])) {
-			Path exportFile = Paths.get(segments[0], segments[1], "Ext", segments[2]);
-			exportFiles.add(exportFile);
-		}
+		Path exportFile = Paths.get(segments[0], segments[1] + ".xml");
+		exportFiles.add(exportFile);
 	}
 
 	private void getSessionParameterFile(String[] segments, String extension) throws IOException {
@@ -355,69 +350,23 @@ public class V8FileBuilder {
 	}
 
 	private void getCommonFormFile(String[] segments, String extension) throws IOException {
-		if (isTopMdObjectFile(segments, extension)) {
-			Path exportFile = Paths.get(segments[0], segments[1]+".xml");
-			exportFiles.add(exportFile);
-		}
-		else if (segments.length == 3 && "Module.bsl".equals(segments[2])) {
-			Path exportFile = Paths.get(segments[0], segments[1], "Ext", "Form", segments[2]);
-			exportFiles.add(exportFile);
-		}
-		else {
-			Path scanDirectory = Paths.get(segments[0], segments[1]);
-			scanDirectory = exportDirectory.resolve(scanDirectory);
-			Set<Path> filesInDirectory = getAllFilesInDirectory(scanDirectory);
-			for (Path fileInDirectory : filesInDirectory) {
-				if (fileInDirectory.toString().endsWith(".bsl")) {
-					continue;
-				}
-				exportFiles.add(exportDirectory.relativize(fileInDirectory));
-			}
-		}
+		Path exportFile = Paths.get(segments[0], segments[1] + ".xml");
+		exportFiles.add(exportFile);
 	}
 
 	private void getCommonCommandFile(String[] segments, String extension) throws IOException {
-		if (isTopMdObjectFile(segments, extension)) {
-			Path exportFile = Paths.get(segments[0], segments[1]+".xml");
-			exportFiles.add(exportFile);
-		}
-		else if (segments.length == 3 && "CommandModule.bsl".equals(segments[2])) {
-			Path exportFile = Paths.get(segments[0], segments[1], "Ext", segments[2]);
-			exportFiles.add(exportFile);
-		}
-		else {
-			Path scanDirectory = Paths.get(segments[0], segments[1]);
-			scanDirectory = exportDirectory.resolve(scanDirectory);
-			Set<Path> filesInDirectory = getAllFilesInDirectory(scanDirectory);
-			for (Path fileInDirectory : filesInDirectory) {
-				if (fileInDirectory.toString().endsWith(".bsl")) {
-					continue;
-				}
-				exportFiles.add(exportDirectory.relativize(fileInDirectory));
-			}
-		}
+		Path exportFile = Paths.get(segments[0], segments[1] + ".xml");
+		exportFiles.add(exportFile);
 	}
 
 	private void getCommandGroupFile(String[] segments, String extension) {
-		if (isTopMdObjectFile(segments, extension)) {
-			Path exportFile = Paths.get(segments[0], segments[1]+".xml");
-			exportFiles.add(exportFile);
-		}
+		Path exportFile = Paths.get(segments[0], segments[1] + ".xml");
+		exportFiles.add(exportFile);
 	}
 
 	private void getCommonTemplateFile(String[] segments, String extension) throws IOException {
-		if (isTopMdObjectFile(segments, extension)) {
-			Path exportFile = Paths.get(segments[0], segments[1]+".xml");
-			exportFiles.add(exportFile);
-		}
-		else {
-			Path scanDirectory = Paths.get(segments[0], segments[1]);
-			scanDirectory = exportDirectory.resolve(scanDirectory);
-			Set<Path> filesInDirectory = getAllFilesInDirectory(scanDirectory);
-			for (Path fileInDirectory : filesInDirectory) {
-				exportFiles.add(exportDirectory.relativize(fileInDirectory));
-			}
-		}
+		Path exportFile = Paths.get(segments[0], segments[1] + ".xml");
+		exportFiles.add(exportFile);
 	}
 
 	private void getCommonPictureFile(String[] segments, String extension) throws IOException {
@@ -1177,12 +1126,12 @@ public class V8FileBuilder {
 	}
 
 	private void getManagerModuleFile(String[] segments) {
-		Path exportFile = Paths.get(segments[0], segments[1], "Ext", segments[2]);
+		Path exportFile = Paths.get(segments[0], segments[1] + ".xml");
 		exportFiles.add(exportFile);
 	}
 	
 	private void getObjectModuleFile(String[] segments) {
-		Path exportFile = Paths.get(segments[0], segments[1], "Ext", segments[2]);
+		Path exportFile = Paths.get(segments[0], segments[1] + ".xml");
 		exportFiles.add(exportFile);
 	}
 
@@ -1197,47 +1146,18 @@ public class V8FileBuilder {
 	}
 
 	private void getInnerCommandFile(String[] segments) {
-		Path exportFile = Paths.get(segments[0], segments[1], segments[2], segments[3], "Ext", segments[4]);
+		Path exportFile = Paths.get(segments[0], segments[1], segments[2], segments[3] + ".xml");
 		exportFiles.add(exportFile);
 	}
 
 	private void getInnerFormFile(String[] segments, String extension) throws IOException {
-		if (segments.length == 5 && "Module.bsl".equals(segments[4])) {
-			Path exportFile = Paths.get(segments[0], segments[1], segments[2], segments[3], "Ext", "Form", segments[4]);
-			exportFiles.add(exportFile);
-		}
-		else {
-			if (!exportMDWithMDO) {
-				// xml-файл с описанием объекта
-				Path exportFile = Paths.get(segments[0], segments[1], segments[2], segments[3]+".xml");
-				exportFiles.add(exportFile);
-			}
-			
-			Path scanDirectory = Paths.get(segments[0], segments[1], segments[2], segments[3]);
-			scanDirectory = exportDirectory.resolve(scanDirectory);
-			Set<Path> filesInDirectory = getAllFilesInDirectory(scanDirectory);
-			for (Path fileInDirectory : filesInDirectory) {
-				if (fileInDirectory.toString().endsWith(".bsl")) {
-					continue;
-				}
-				exportFiles.add(exportDirectory.relativize(fileInDirectory));
-			}
-		}
+		Path exportFile = Paths.get(segments[0], segments[1], segments[2], segments[3] + ".xml");
+		exportFiles.add(exportFile);
 	}
 
 	private void getInnerTemplateFile(String[] segments, String extension) throws IOException {
-		if (!exportMDWithMDO) {
-			// xml-файл с описанием объекта
-			Path exportFile = Paths.get(segments[0], segments[1], segments[2], segments[3]+".xml");
-			exportFiles.add(exportFile);
-		}
-		
-		Path scanDirectory = Paths.get(segments[0], segments[1], segments[2], segments[3]);
-		scanDirectory = exportDirectory.resolve(scanDirectory);
-		Set<Path> filesInDirectory = getAllFilesInDirectory(scanDirectory);
-		for (Path fileInDirectory : filesInDirectory) {
-			exportFiles.add(exportDirectory.relativize(fileInDirectory));
-		}
+		Path exportFile = Paths.get(segments[0], segments[1], segments[2], segments[3] + ".xml");
+		exportFiles.add(exportFile);
 	}
 
 	private void getRecalculationFile(String[] segments) {

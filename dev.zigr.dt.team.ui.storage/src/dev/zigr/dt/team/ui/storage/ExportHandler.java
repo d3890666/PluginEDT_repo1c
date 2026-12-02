@@ -4,7 +4,9 @@ import java.io.BufferedWriter;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -137,51 +139,31 @@ public class ExportHandler implements IHandler {
 			return;
 		}
 
-		final Set<String> objectsToLock = new HashSet<>();
-		for (Map.Entry<String, List<DiffEntry>> entry : allDiff.entrySet()) {
-			for (DiffEntry diffEntry : entry.getValue()) {
-				String pathStr = diffEntry.getNewPath();
-				if (pathStr.equals(DiffEntry.DEV_NULL)) {
-					pathStr = diffEntry.getOldPath();
-				}
-				try {
-					QualifiedName qName = qualifiedNameFilePathConverter.getFqn(pathStr);
-					if (qName != null) {
-						objectsToLock.add(qName.toString());
-					}
-				} catch (Exception e) {
-					// Игнорируем файлы, которые не являются объектами метаданных
+		final Map<String, List<DiffEntry>>[] selectedDiffHolder = new Map[1];
+		final boolean[] confirmed = { false };
+
+		display.syncExec(() -> {
+			LockObjectsSelectionDialog dialog = new LockObjectsSelectionDialog(shell, allDiff, qualifiedNameFilePathConverter);
+			if (dialog.open() == org.eclipse.jface.dialogs.Dialog.OK) {
+				Map<String, List<DiffEntry>> selected = dialog.getSelectedDiff();
+				if (selected != null && !selected.isEmpty()) {
+					selectedDiffHolder[0] = selected;
+					confirmed[0] = true;
+				} else {
+					MessageDialog.openWarning(shell, "Внимание", "Не выбрано ни одного объекта для помещения в хранилище.");
 				}
 			}
-		}
-
-		final boolean[] confirmed = { false };
-		display.syncExec(() -> {
-			StringBuilder sb = new StringBuilder();
-			objectsToLock.stream().sorted().forEach(name -> sb.append("- ").append(name).append("\n"));
-
-			MessageDialog dialog = new MessageDialog(shell, "Подтверждение помещения", null,
-					"Список объектов для захвата в хранилище (можно прокручивать):", MessageDialog.QUESTION,
-					new String[] { "Да", "Нет" }, 0) {
-				@Override
-				protected Control createCustomArea(Composite parent) {
-					Text text = new Text(parent, SWT.BORDER | SWT.V_SCROLL | SWT.H_SCROLL | SWT.MULTI | SWT.READ_ONLY);
-					GridData gd = new GridData(SWT.FILL, SWT.FILL, true, true);
-					gd.heightHint = 400; // Ограничение высоты для длинных списков
-					gd.widthHint = 600;
-					text.setLayoutData(gd);
-					text.setText(sb.toString());
-					return text;
-				}
-			};
-			confirmed[0] = dialog.open() == 0;
 		});
 
-		if (!confirmed[0]) {
+		if (!confirmed[0] || selectedDiffHolder[0] == null) {
 			throw new InterruptedException("Операция отменена пользователем");
 		}
 
-		for (Map.Entry<String, List<DiffEntry>> entry : allDiff.entrySet()) {
+		Map<String, List<DiffEntry>> activeDiff = selectedDiffHolder[0];
+
+		boolean anySuccess = false;
+
+		for (Map.Entry<String, List<DiffEntry>> entry : activeDiff.entrySet()) {
 			if (monitor.isCanceled())
 				throw new InterruptedException();
 
@@ -193,6 +175,7 @@ public class ExportHandler implements IHandler {
 
 			try {
 				if (pushBranchDiff(projectName, diff, rootDirectory, monitor, display)) {
+					anySuccess = true;
 					String message = MessageFormat.format(
 							"Операция помещения в хранилище выполнена. ИБ={0}. Проект={1}",
 							issueDescriptor.getInfobase().getName(), projectName);
@@ -208,14 +191,16 @@ public class ExportHandler implements IHandler {
 		}
 
 		monitor.done();
-		display.asyncExec(() -> {
-			MessageDialog.openInformation(shell, "Успешно помещено",
-					"Операция помещения в хранилище успешно выполнена.\n\n" +
-							"ОБЯЗАТЕЛЬНО:\n" +
-							"1. Зайдите в Конфигуратор 1С.\n" +
-							"2. Проверьте изменения в хранилище.\n" +
-							"3. Примите решение о завершении помещения (Confirm/Commit) в самом хранилище 1С.");
-		});
+		if (anySuccess) {
+			display.asyncExec(() -> {
+				MessageDialog.openInformation(shell, "Успешно помещено",
+						"Операция помещения в хранилище успешно выполнена.\n\n" +
+								"ОБЯЗАТЕЛЬНО:\n" +
+								"1. Зайдите в Конфигуратор 1С.\n" +
+								"2. Проверьте изменения в хранилище.\n" +
+								"3. Примите решение о завершении помещения (Confirm/Commit) в самом хранилище 1С.");
+			});
+		}
 	}
 
 	private boolean pushBranchDiff(String projectName, List<DiffEntry> diff, Path rootDirectory,
@@ -319,13 +304,24 @@ public class ExportHandler implements IHandler {
 				currentGroup++;
 				String groupName = entry.getKey();
 				List<Path> groupPaths = entry.getValue();
+
+				// Сортируем: XML-дескриптор объекта ВСЕГДА должен идти первым, перед файлами Ext/...
+				groupPaths.sort((p1, p2) -> {
+					String s1 = p1.toString().replace('\\', '/');
+					String s2 = p2.toString().replace('\\', '/');
+					boolean isXml1 = s1.endsWith(".xml");
+					boolean isXml2 = s2.endsWith(".xml");
+					if (isXml1 && !isXml2) return -1;
+					if (!isXml1 && isXml2) return 1;
+					return Integer.compare(s1.length(), s2.length());
+				});
 				
 				monitor.subTask(MessageFormat.format("Загрузка объекта {0} ({1} из {2})...", groupName, currentGroup, totalGroups));
 				
 				Path listFilesGroup = rootDirectory.resolve("listFiles_" + currentGroup + ".txt");
 				try (BufferedWriter writer = new BufferedWriter(new FileWriter(listFilesGroup.toString(), StandardCharsets.UTF_8))) {
 					for (Path p : groupPaths) {
-						writer.append(p.toString() + System.lineSeparator());
+						writer.append(p.toString().replace('\\', '/') + System.lineSeparator());
 					}
 				}
 
@@ -363,6 +359,9 @@ public class ExportHandler implements IHandler {
 					};
 					dialog.open();
 				});
+				if (failedObjects.size() == totalGroups) {
+					return false;
+				}
 			}
 
 			return true;
@@ -448,7 +447,7 @@ public class ExportHandler implements IHandler {
 			int segmentCount = fqn.getSegmentCount();
 			String firstSegment = fqn.getFirstSegment();
 			if ("Configuration".equals(firstSegment)) {
-				result.put(fqn.skipLast(segmentCount - 1), false);
+				result.put(QualifiedName.create("Configuration"), false);
 			} else if ("Subsystem".equals(firstSegment)) {
 				int firstCount = 0;
 				for (int i = 0; i < segmentCount; i = i + 2) {
@@ -462,23 +461,24 @@ public class ExportHandler implements IHandler {
 					result.put(fqn.skipLast(segmentCount - firstCount), false);
 				}
 			} else if ("ExternalDataSource".equals(firstSegment)) {
-				result.put(fqn.skipLast(segmentCount - 2), true);
+				result.put(QualifiedName.create(fqn.getSegment(0), fqn.getSegment(1)), true);
 			} else if ("CalculationRegister".equals(firstSegment) && sourceFile.endsWith(".mdo")) {
-				result.put(fqn.skipLast(segmentCount - 2), true);
+				result.put(QualifiedName.create(fqn.getSegment(0), fqn.getSegment(1)), true);
 			} else if (segmentCount >= 4
-					&& ("Form".equals(fqn.getSegment(2)) || "Template".equals(fqn.getSegment(2)))) {
-				result.put(fqn.skipLast(segmentCount - 4), false);
+					&& ("Form".equals(fqn.getSegment(2)) || "Template".equals(fqn.getSegment(2)) || "Command".equals(fqn.getSegment(2)))) {
+				result.put(QualifiedName.create(fqn.getSegment(0), fqn.getSegment(1), fqn.getSegment(2), fqn.getSegment(3)), false);
 			} else if (storageSettings.getExportMDWithMDO()) {
+				QualifiedName topName = QualifiedName.create(fqn.getSegment(0), fqn.getSegment(1));
 				if (sourceFile.endsWith(".mdo")) {
-					result.put(fqn.skipLast(segmentCount - 2), true);
+					result.put(topName, true);
 				} else {
-					if (result.get(fqn.skipLast(segmentCount - 2)) == null) {
-						result.put(fqn.skipLast(segmentCount - 2), false);
+					if (result.get(topName) == null) {
+						result.put(topName, false);
 					}
 				}
 			} else {
 				if (segmentCount >= 2) {
-					result.put(fqn.skipLast(segmentCount - 2), false);
+					result.put(QualifiedName.create(fqn.getSegment(0), fqn.getSegment(1)), false);
 				}
 			}
 		}
