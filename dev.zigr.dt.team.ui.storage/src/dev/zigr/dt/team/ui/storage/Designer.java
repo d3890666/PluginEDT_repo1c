@@ -6,13 +6,20 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.eclipse.core.resources.IProject;
@@ -150,11 +157,14 @@ public class Designer {
 	}
 
 	private void writeDebugLog(String msg) {
-		try {
-			Path debugFile = Path.of("C:/Users/rudenko_d/edtfork/debug_storage.log");
-			Files.writeString(debugFile, msg + System.lineSeparator(), StandardCharsets.UTF_8,
-					java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
-		} catch (Exception ignored) {}
+		// Отключено в релизной сборке
+	}
+
+	private String buildRepositoryParams(Settings storageSettings) {
+		return "/ConfigurationRepositoryF " + storageSettings.getAddress()
+				+ " /ConfigurationRepositoryN " + storageSettings.getUser()
+				+ (storageSettings.getPassword().isEmpty() ? ""
+						: " /ConfigurationRepositoryP " + storageSettings.getPassword());
 	}
 
 	public void loadConfigurationFromXml(Path sourceFolder, Path fileList)
@@ -165,10 +175,7 @@ public class Designer {
 				.importXmlToInfobase(sourceFolder).fileList(fileList).updateConfigDumpInfo();
 
 		Settings storageSettings = new Settings(project.getName());
-		String repoParams = "/ConfigurationRepositoryF " + storageSettings.getAddress()
-				+ " /ConfigurationRepositoryN " + storageSettings.getUser()
-				+ (storageSettings.getPassword().isEmpty() ? ""
-						: " /ConfigurationRepositoryP " + storageSettings.getPassword());
+		String repoParams = buildRepositoryParams(storageSettings);
 		command.additionalParameters(repoParams);
 
 		if (!extensionName.isEmpty()) {
@@ -230,10 +237,7 @@ public class Designer {
 		Path log = rootDirectory.resolve("lockObjectsOut.txt");
 		RuntimeExecutionCommandBuilder command = getCommandBuilder(log);
 		Settings storageSettings = new Settings(project.getName());
-		String additionalStartupParameters = "/ConfigurationRepositoryF " + storageSettings.getAddress()
-				+ " /ConfigurationRepositoryN " + storageSettings.getUser()
-				+ (storageSettings.getPassword().isEmpty() ? ""
-						: " /ConfigurationRepositoryP " + storageSettings.getPassword())
+		String additionalStartupParameters = buildRepositoryParams(storageSettings)
 				+ " /ConfigurationRepositoryLock -Objects " + lockObjectsList.toString()
 				+ "{0}";
 
@@ -359,6 +363,125 @@ public class Designer {
 			return true;
 		} else {
 			return false;
+		}
+	}
+
+	private String readRawLogFile(Path log) {
+		if (!Files.exists(log)) {
+			return "Файл лога не найден.";
+		}
+		try {
+			byte[] bytes = Files.readAllBytes(log);
+			if (bytes.length == 0) {
+				return "";
+			}
+			String content;
+			if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB
+					&& (bytes[2] & 0xFF) == 0xBF) {
+				content = new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8);
+			} else if (bytes.length >= 2 && (((bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xFE)
+					|| ((bytes[0] & 0xFF) == 0xFE && (bytes[1] & 0xFF) == 0xFF))) {
+				content = new String(bytes, StandardCharsets.UTF_16);
+			} else {
+				try {
+					content = StandardCharsets.UTF_8.newDecoder()
+							.onMalformedInput(CodingErrorAction.REPORT)
+							.onUnmappableCharacter(CodingErrorAction.REPORT)
+							.decode(ByteBuffer.wrap(bytes))
+							.toString();
+				} catch (CharacterCodingException e) {
+					content = new String(bytes, Charset.defaultCharset());
+				}
+			}
+			return content.trim();
+		} catch (IOException e) {
+			return "Не удалось прочитать файл лога: " + e.getMessage();
+		}
+	}
+
+	public String updateConfigurationFromRepository() throws CoreException, IOException, InterruptedException {
+		Path log = rootDirectory.resolve("updateRepoOut.txt");
+		RuntimeExecutionCommandBuilder command = getCommandBuilder(log);
+		Settings storageSettings = new Settings(project.getName());
+
+		String params = buildRepositoryParams(storageSettings)
+				+ " /ConfigurationRepositoryUpdateCfg -revised"
+				+ (extensionName.isEmpty() ? "" : " -Extension " + extensionName);
+		command.additionalParameters(params);
+
+		Process process = command.start();
+		int returnCode = process.waitFor();
+		String logContent = readRawLogFile(log);
+
+		String lower = logContent.toLowerCase(Locale.ROOT);
+		boolean hasLockOrConflict = lower.contains("захвачен")
+				|| lower.contains("заблокирован")
+				|| lower.contains("невозможно обновить")
+				|| lower.contains("используется другим");
+
+		if (returnCode != 0 || hasLockOrConflict) {
+			String reason = hasLockOrConflict
+					? "Обновление из хранилища прервано: в конфигурации обнаружены захваченные или заблокированные объекты."
+					: "Ошибка при обновлении конфигурации из хранилища (код возврата: " + returnCode + ").";
+			IStatus status = StorageUiPlugin.createErrorStatus(
+					reason + (logContent.isEmpty() ? "" : "\n\nЛог Конфигуратора:\n" + logContent));
+			throw new CoreException(status);
+		}
+
+		return logContent;
+	}
+
+	public String getLatestRepositoryVersion() throws IOException, InterruptedException {
+		Path log = rootDirectory.resolve("repoReportOut.txt");
+		Path reportFile = rootDirectory.resolve("repoReport.txt");
+		try {
+			RuntimeExecutionCommandBuilder command = getCommandBuilder(log);
+			Settings storageSettings = new Settings(project.getName());
+			String params = buildRepositoryParams(storageSettings)
+					+ " /ConfigurationRepositoryReport " + reportFile.toString() + " -NBegin -1"
+					+ (extensionName.isEmpty() ? "" : " -Extension " + extensionName);
+			command.additionalParameters(params);
+
+			Process process = command.start();
+			int returnCode = process.waitFor();
+			if (returnCode == 0 && Files.exists(reportFile)) {
+				return extractRepositoryVersion(readRawLogFile(reportFile));
+			}
+		} catch (CoreException | IOException e) {
+			StorageUiPlugin.logError("Не удалось получить версию хранилища: " + e.getMessage(), e);
+		}
+		return null;
+	}
+
+	public static String extractRepositoryVersion(String text) {
+		if (text == null || text.isBlank()) {
+			return null;
+		}
+		Pattern pattern = Pattern.compile("(?im)(?:версия(?:\\s+хранилища)?\\s*:?\\s*|version\\s*:?\\s*)(\\d+)");
+		Matcher matcher = pattern.matcher(text);
+		String lastFound = null;
+		while (matcher.find()) {
+			lastFound = matcher.group(1);
+		}
+		return lastFound;
+	}
+
+	public void updateDatabaseConfiguration() throws CoreException, IOException, InterruptedException {
+		Path log = rootDirectory.resolve("updateDbCfgOut.txt");
+		RuntimeExecutionCommandBuilder command = getCommandBuilder(log).updateDatabaseConfiguration();
+		if (!extensionName.isEmpty()) {
+			command.forExtension(extensionName);
+		}
+		command.additionalParameters("-SessionTerminate force");
+
+		Process process = command.start();
+		int returnCode = process.waitFor();
+		String logContent = readRawLogFile(log);
+		if (returnCode != 0) {
+			String reason = "Ошибка при обновлении конфигурации БД (код возврата: " + returnCode + ").";
+			IStatus status = StorageUiPlugin.createErrorStatus(
+					reason + (logContent.isEmpty() ? "" : "\n\nЛог Конфигуратора:\n" + logContent));
+			throw new CoreException(status);
 		}
 	}
 
