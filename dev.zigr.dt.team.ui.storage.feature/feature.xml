@@ -2,7 +2,7 @@
 <feature
       id="dev.zigr.dt.team.ui.storage.feature"
       label="Configuration repository"
-      version="1.0.5.0"
+      version="1.0.8"
       provider-name="Ziganshin Rinat">
 
    <description>
